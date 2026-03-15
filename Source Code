@@ -1,0 +1,91 @@
+from flask import Flask, request, jsonify, render_template
+import pandas as pd
+from sklearn.model_selection import train_test_split
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import accuracy_score
+
+app = Flask(__name__)
+
+# Load and preprocess datasets
+def load_and_preprocess_cardio_data():
+    df = pd.read_csv('/Volumes/Zeta/Project NeuroCardio AI/NeuroCardio AI/cardio_train.csv', sep=';')
+    df = df[(df['ap_hi'] > 0) & (df['ap_lo'] > 0) & (df['ap_hi'] < 300) & (df['ap_lo'] < 300) & (df['ap_hi'] > df['ap_lo'])]
+    df['age'] = df['age'] // 365
+    df['bmi'] = df['weight'] / ((df['height'] / 100) ** 2)
+    df = df.dropna()
+    return df
+
+def load_and_preprocess_parkinsons_data():
+    df = pd.read_csv('/Volumes/Zeta/Project NeuroCardio AI/NeuroCardio AI/Parkinsson disease.csv')
+    df = df.drop('name', axis=1)
+    df = df.dropna()
+    return df
+
+# Train models
+def train_cardio_model(df):
+    features = ['age', 'gender', 'height', 'weight', 'ap_hi', 'ap_lo', 'cholesterol', 'gluc', 'smoke', 'alco', 'active', 'bmi']
+    X = df[features]
+    y = df['cardio']
+    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+    model = RandomForestClassifier(n_estimators=100, random_state=42)
+    model.fit(X_train, y_train)
+    acc = accuracy_score(y_test, model.predict(X_test))
+    print(f"Cardio model trained with accuracy: {acc:.2f}")
+    return model, features
+
+def train_parkinsons_model(df):
+    features = ['MDVP:Fo(Hz)', 'MDVP:Fhi(Hz)', 'MDVP:Flo(Hz)', 'MDVP:Jitter(%)', 'MDVP:Jitter(Abs)', 
+                'MDVP:RAP', 'MDVP:PPQ', 'Jitter:DDP', 'MDVP:Shimmer', 'MDVP:Shimmer(dB)', 
+                'Shimmer:APQ3', 'Shimmer:APQ5', 'MDVP:APQ', 'Shimmer:DDA', 'NHR', 'HNR', 
+                'RPDE', 'DFA', 'spread1', 'spread2', 'D2', 'PPE']
+    X = df[features]
+    y = df['status']
+    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+    model = RandomForestClassifier(n_estimators=100, random_state=42)
+    model.fit(X_train, y_train)
+    acc = accuracy_score(y_test, model.predict(X_test))
+    print(f"Parkinson's model trained with accuracy: {acc:.2f}")
+    return model, features
+
+# Load and train models at startup
+cardio_df = load_and_preprocess_cardio_data()
+cardio_model, cardio_features = train_cardio_model(cardio_df)
+parkinsons_df = load_and_preprocess_parkinsons_data()
+parkinsons_model, parkinsons_features = train_parkinsons_model(parkinsons_df)
+
+# Routes
+@app.route('/')
+def index():
+    return render_template('index.html')
+
+@app.route('/predict', methods=['POST'])
+def predict():
+    try:
+        data = request.json
+        disease = data['disease']
+        input_data = data['input_data']
+        
+        if disease == 'cardio':
+            model = cardio_model
+            features = cardio_features
+            input_df = pd.DataFrame([input_data])
+            input_df['bmi'] = input_df['weight'] / ((input_df['height'] / 100) ** 2)
+        elif disease == 'parkinsons':
+            model = parkinsons_model
+            features = parkinsons_features
+            input_df = pd.DataFrame([input_data])
+        else:
+            return jsonify({'error': 'Invalid disease selected'}), 400
+        
+        pred = model.predict(input_df[features])[0]
+        prob = model.predict_proba(input_df[features])[0][1] * 100
+        result = 'Has' if pred == 1 else 'No'
+        return jsonify({
+            'prediction': f"{result} {disease.capitalize()} Disease",
+            'probability': round(prob, 2)
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 400
+
+if __name__ == '__main__':
+    app.run(debug=True)
